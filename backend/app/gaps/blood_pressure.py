@@ -1,20 +1,17 @@
-import json
 from datetime import date, datetime, timedelta
-from pathlib import Path
+from typing import Any, List, Optional, Set
 
-FHIR_DIR = Path(__file__).resolve().parents[2] / "data" / "raw" / "fhir"
+from app.fhir.references import get_patient_for
+from app.models import FHIRDataset, GapFinding
 
-OVERDUE_DAYS = 365
+
 BP_PANEL_CODE = "85354-9"
-SYSTOLIC_CODE = "8480-6"
-DIASTOLIC_CODE = "8462-4"
 
 
-def get_resource_date(resource):
+def get_resource_date(resource: dict[str, Any]) -> Optional[date]:
     value = resource.get("effectiveDateTime") or resource.get("issued")
     if not isinstance(value, str) or not value:
         return None
-
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).date()
     except ValueError:
@@ -22,163 +19,88 @@ def get_resource_date(resource):
 
 
 def is_blood_pressure(resource):
-    codes = [
-        coding.get("code")
-        for coding in resource.get("code", {}).get("coding", [])
-    ]
-    return BP_PANEL_CODE in codes
+    """Checks if the resource is a blood pressure panel observation."""
+    coding = resource.get("code", {}).get("coding", [])
+    return (
+        isinstance(coding, list)
+        and any(
+            isinstance(item, dict) and item.get("code") == BP_PANEL_CODE
+            for item in coding
+        )
+    )
 
 
-def _patient_id_from_reference(reference):
-    if not isinstance(reference, str):
-        return None
-    if reference.startswith("urn:uuid:"):
-        return reference.removeprefix("urn:uuid:")
+def evaluate_bp_gaps(
+    dataset: FHIRDataset,
+    *,
+    today: Optional[date] = None,
+    overdue_days: int = 365,
+    eligible_patient_ids: Optional[Set[str]] = None,
+) -> List[GapFinding]:
+    if overdue_days < 1:
+        raise ValueError("overdue_days must be at least 1")
 
-    parts = reference.rstrip("/").split("/")
-    if len(parts) >= 2 and parts[-2] == "Patient":
-        return parts[-1]
-    return None
+    report_date = today or date.today()
+    cutoff = report_date - timedelta(days=overdue_days)
 
-
-def _patient_name(patient):
-    names = patient.get("name", [])
-    if not names or not isinstance(names[0], dict):
-        return None
-
-    name = names[0]
-    given = name.get("given", [])
-    family = name.get("family", "")
-    parts = (given if isinstance(given, list) else []) + [family]
-    return " ".join(part for part in parts if isinstance(part, str)).strip() or None
-
-
-def _blood_pressure_values(resource):
-    values = {}
-    for component in resource.get("component", []):
-        component_codes = [
-            coding.get("code")
-            for coding in component.get("code", {}).get("coding", [])
-        ]
-        quantity = component.get("valueQuantity", {})
-        value = quantity.get("value")
-        if not isinstance(value, (int, float)) or isinstance(value, bool):
+    patients = dataset.resources_by_type.get("Patient", [])
+    eligible = (
+        eligible_patient_ids
+        if eligible_patient_ids is not None
+        else {
+            patient["id"]
+            for patient in patients
+            if isinstance(patient.get("id"), str)
+        }
+    )
+    latest_by_patient: dict[str, date] = {}
+    for observation in dataset.resources_by_type.get("Observation", []):
+        if observation.get("status") != "final" or not is_blood_pressure(observation):
+            continue
+        resolved = get_patient_for(
+            observation,
+            dataset.by_type_and_id,
+            dataset.by_full_url,
+        )
+        patient = resolved.get("resource")
+        if resolved.get("status") != "resolved" or not isinstance(patient, dict):
+            continue
+        patient_id = patient.get("id")
+        observed_on = get_resource_date(observation)
+        if not isinstance(patient_id, str) or observed_on is None or observed_on > report_date:
             continue
 
-        if SYSTOLIC_CODE in component_codes:
-            values["systolic"] = value
-        elif DIASTOLIC_CODE in component_codes:
-            values["diastolic"] = value
-    return values
+        previous = latest_by_patient.get(patient_id)
+        if previous is None or observed_on > previous:
+            latest_by_patient[patient_id] = observed_on
 
-
-def _collect_fhir_data(fhir_dir, today):
-    patients = {}
-    latest_bp = {}
-
-    for path in Path(fhir_dir).glob("*.json"):
-        try:
-            data = json.loads(path.read_text())
-        except (json.JSONDecodeError, OSError) as exc:
-            raise ValueError(f"Unable to read FHIR JSON file: {path}") from exc
-
-        if data.get("resourceType") == "Bundle":
-            resources = [
-                entry.get("resource", {})
-                for entry in data.get("entry", [])
-                if isinstance(entry, dict)
-            ]
-        elif data.get("resourceType"):
-            resources = [data]
-        else:
+    bp_findings = []
+    for patient_id in sorted(eligible): 
+        last_date = latest_by_patient.get(patient_id)
+        if last_date is not None and last_date >= cutoff:
             continue
+        reason = "No recorded blood-pressure reading" if last_date is None else "Blood-pressure reading is overdue"
+        bp_findings.append(GapFinding(
+            gap_id=f"bp-overdue:{patient_id}",
+            patient_id=patient_id,
+            rule_id="bp-measurement-overdue",
+            title=reason,
+            status="open",
+            evidence={
+                "last_bp_date": last_date.isoformat() if last_date else None,
+                "cutoff_date": cutoff.isoformat(),
+                "overdue_days": overdue_days,
+            },
+        ))
+    return bp_findings
 
-        for resource in resources:
-            resource_type = resource.get("resourceType")
-            resource_id = resource.get("id")
-
-            if resource_type == "Patient" and resource_id:
-                patients[resource_id] = resource
-
-            if (
-                resource_type != "Observation"
-                or resource.get("status") != "final"
-                or not is_blood_pressure(resource)
-            ):
-                continue
-
-            patient_id = _patient_id_from_reference(
-                resource.get("subject", {}).get("reference")
-            )
-            measured_on = get_resource_date(resource)
-            if not patient_id or not measured_on or measured_on > today:
-                continue
-
-            if (
-                patient_id not in latest_bp
-                or measured_on > latest_bp[patient_id]["date"]
-            ):
-                latest_bp[patient_id] = {
-                    "date": measured_on,
-                    "observation_id": resource_id,
-                    **_blood_pressure_values(resource),
-                }
-
-    return patients, latest_bp
-
-
-def build_bp_report(fhir_dir=FHIR_DIR, today=None):
-    today = today or date.today()
-    patients, latest_bp = _collect_fhir_data(fhir_dir, today)
-    report = []
-
-    for patient_id, latest in latest_bp.items():
-        if patient_id not in patients:
-            continue
-
-        patient = patients[patient_id]
-        report.append({
-            "patient_id": patient_id,
-            "name": _patient_name(patient) or f"Patient {patient_id}",
-            "last_bp_date": latest["date"].isoformat(),
-            "systolic": latest.get("systolic"),
-            "diastolic": latest.get("diastolic"),
-        })
-
-    return report
-
-
-def find_overdue_patients(fhir_dir=FHIR_DIR, today=None):
-    today = today or date.today()
-    cutoff = today - timedelta(days=OVERDUE_DAYS)
-    patients, latest_bp = _collect_fhir_data(fhir_dir, today)
-    overdue = []
-
-    for patient_id, patient in patients.items():
-        latest = latest_bp.get(patient_id)
-
-        if latest is None:
-            status = "No recorded blood pressure"
-            last_reading = None
-        elif latest["date"] < cutoff:
-            status = "Overdue"
-            last_reading = latest["date"].isoformat()
-        else:
-            continue
-
-        overdue.append({
-            "patient_id": patient_id,
-            "name": _patient_name(patient) or f"Patient {patient_id}",
-            "last_bp_date": last_reading,
-            "status": status,
-        })
-
-    return overdue
 
 
 if __name__ == "__main__":
-    for reading in build_bp_report():
-        print(reading)
+    from app.fhir.parser import load_fhir_directory
 
-    for patient in find_overdue_patients():
-        print(patient)
+    dataset = load_fhir_directory()
+    records = evaluate_bp_gaps(dataset, today=date(2025, 2, 1))
+
+    for record in records:
+        print(record.to_dict())
