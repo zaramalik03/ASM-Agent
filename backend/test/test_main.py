@@ -19,7 +19,7 @@ def test_care_gap_report_returns_bp_and_hf_cohort_sections():
 
     assert response.status_code == 200
     body = response.json()
-    assert body["as_of"] == "2025-02-01"
-    assert isinstance(body["gaps"], list)
+    assert body["blood_pressure_gaps"]["as_of"] == "2025-02-01"
+    assert isinstance(body["blood_pressure_gaps"]["gaps"], list)
     assert isinstance(body["heart_failure_cohort"]["patient_count"], int)
     assert isinstance(body["medication_gaps"]["gaps"], list)

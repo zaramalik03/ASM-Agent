@@ -30,14 +30,6 @@ def build_bp_gap_report(
     }
 
 
-def build_hf_report(dataset: FHIRDataset) -> Dict[str, object]:
-    patient_ids = identify_heart_failure_patients(dataset)
-    return {
-        "patient_count": len(patient_ids),
-        "patient_ids": sorted(patient_ids),
-    }
-
-
 def build_medication_gap_report(
     dataset: FHIRDataset,
     as_of: Optional[date] = None,
@@ -64,18 +56,26 @@ def build_care_gap_report(
     overdue_days: int = 365,
     eligible_patient_ids: Optional[Set[str]] = None,
 ) -> Dict[str, object]:
+    hf_patient_ids = identify_heart_failure_patients(dataset)
+
+    if eligible_patient_ids is not None:
+        hf_patient_ids = hf_patient_ids.intersection(eligible_patient_ids)
+
     return {
-        **build_bp_gap_report(
+        "blood_pressure_gaps": build_bp_gap_report(
             dataset,
             as_of=as_of,
             overdue_days=overdue_days,
-            eligible_patient_ids=eligible_patient_ids,
+            eligible_patient_ids=hf_patient_ids,
         ),
-        "heart_failure_cohort": build_hf_report(dataset),
+        "heart_failure_cohort": {
+            "patient_count": len(hf_patient_ids),
+            "patient_ids": sorted(hf_patient_ids),
+        },
         "medication_gaps": build_medication_gap_report(
             dataset,
             as_of=as_of,
-            eligible_patient_ids=eligible_patient_ids,
+            eligible_patient_ids=hf_patient_ids,
         ),
     }
 
