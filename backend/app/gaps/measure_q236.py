@@ -1,6 +1,6 @@
 from datetime import date
 from typing import Any, Dict, List, Optional, Set, Tuple
-
+from app.gaps.blood_pressure import is_blood_pressure
 from app.gaps.measure_common import (
     ICD10_CM_SYSTEM,
     LOINC_SYSTEM,
@@ -17,6 +17,7 @@ from app.gaps.measure_common import (
     resource_date,
 )
 from app.models import FHIRDataset
+from app.fhir.references import get_patient_for
 
 
 CMS_Q236_VERSION = "2026"
@@ -33,6 +34,52 @@ EXCLUSION_QUALITY_CODES = {
     "G2116",
     "G2118",
 }
+
+def latest_bp_patient_readings(dataset):
+    """Returns a dictionary mapping patient IDs to their latest blood pressure readings."""
+    readings_by_patient: Dict[str, List[Tuple[date, Optional[float], Optional[float]]]] = {}
+    for observation in dataset.resources_by_type.get("Observation", []):
+        if observation.get("status") != "final" or not is_blood_pressure(observation):
+            continue
+        patient_id = get_patient_for(observation, dataset)
+        if not patient_id:
+            continue
+        measured_on = resource_date(observation)
+        if measured_on is None or measured_on > date(2026, 12, 31):
+            continue
+
+        systolic: Optional[float] = None
+        diastolic: Optional[float] = None
+        observation_codes = set(codes(observation.get("code")))
+        if (LOINC_SYSTEM, SYSTOLIC_CODE) in observation_codes:
+            systolic = _quantity_value(observation.get("valueQuantity"))
+        if (LOINC_SYSTEM, DIASTOLIC_CODE) in observation_codes:
+            diastolic = _quantity_value(observation.get("valueQuantity"))
+
+        components = observation.get("component")
+        if isinstance(components, list):
+            for component in components:
+                if not isinstance(component, dict):
+                    continue
+                component_codes = set(codes(component.get("code")))
+                value = _quantity_value(component.get("valueQuantity"))
+                if (LOINC_SYSTEM, SYSTOLIC_CODE) in component_codes:
+                    systolic = value
+                elif (LOINC_SYSTEM, DIASTOLIC_CODE) in component_codes:
+                    diastolic = value
+
+        is_panel = (LOINC_SYSTEM, BLOOD_PRESSURE_PANEL_CODE) in observation_codes
+        if is_panel or systolic is not None or diastolic is not None:
+            readings_by_patient.setdefault(patient_id, []).append(
+                (measured_on, systolic, diastolic)
+            )
+
+    latest_readings_by_patient: Dict[str, Tuple[Optional[date], Optional[float], Optional[float]]] = {}
+    for patient_id, readings in readings_by_patient.items():
+        latest_readings_by_patient[patient_id] = _latest_bp(readings)
+
+    return latest_readings_by_patient
+
 
 
 def _quantity_value(value: Any) -> Optional[float]:

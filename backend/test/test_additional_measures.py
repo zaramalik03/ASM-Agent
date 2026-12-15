@@ -5,6 +5,7 @@ from app.gaps.measure_q236 import calculate_q236
 from app.gaps.measure_q377 import calculate_q377
 from app.gaps.measure_q492 import calculate_q492
 from app.models import FHIRDataset
+from app.services.report_service import build_care_gap_report, get_patient_gaps
 
 
 PATIENT_ID = "patient-1"
@@ -290,3 +291,74 @@ def test_q492_stays_not_calculable_even_if_claim_resources_exist():
     assert result["status"] == "not_calculable"
     assert result["performance_rate"] is None
     assert result["claims_resources_observed"]["Claim"] == 1
+
+
+def test_report_service_combines_measure_results_and_patient_quality_gaps():
+    dataset = _base_dataset()
+    _add_condition(dataset, "88805009", "http://snomed.info/sct")
+    _add_condition(dataset, "59621000", "http://snomed.info/sct")
+    _add(
+        dataset,
+        {
+            "resourceType": "Observation",
+            "id": "lvef",
+            "subject": {"reference": "Patient/" + PATIENT_ID},
+            "status": "final",
+            "code": {
+                "coding": [
+                    {"system": "http://loinc.org", "code": "10230-1"}
+                ]
+            },
+            "effectiveDateTime": "2025-11-01",
+            "valueQuantity": {
+                "value": 35,
+                "system": "http://unitsofmeasure.org",
+                "code": "%",
+            },
+        },
+    )
+    _add_encounter(dataset, "outpatient-1", "2026-03-10")
+    _add_encounter(dataset, "outpatient-2", "2026-04-15")
+    _add_bp_panel(dataset, "latest-bp", "2026-04-15", 150, 95)
+
+    outpatient_codes = {"TEST-OUTPATIENT"}
+    report = build_care_gap_report(
+        dataset,
+        as_of=date(2026, 12, 31),
+        measure_value_sets={
+            "Q005": {
+                "outpatient_cpt_codes": outpatient_codes,
+                "inpatient_discharge_cpt_codes": set(),
+                "heart_failure_icd_codes": set(),
+            },
+            "Q008": {
+                "outpatient_cpt_codes": outpatient_codes,
+                "inpatient_discharge_cpt_codes": set(),
+                "heart_failure_icd_codes": set(),
+                "beta_blocker_rxnorm_codes": set(),
+            },
+            "Q236": {
+                "qualifying_cpt_codes": outpatient_codes,
+                "hypertension_icd_codes": set(),
+            },
+            "Q377": {
+                "outpatient_cpt_codes": outpatient_codes,
+                "heart_failure_icd_codes": set(),
+                "functional_status_instrument_ids": {INSTRUMENT_ID},
+                "exclusion_codes": set(),
+            },
+        },
+    )
+
+    assert set(report["quality_measures"]) == {"Q005", "Q008", "Q236", "Q377"}
+    assert all(
+        measure["denominator"] == 1
+        for measure in report["quality_measures"].values()
+    )
+    patient_gaps = get_patient_gaps(report, PATIENT_ID)
+    quality_gap_ids = {
+        gap["measure_id"]
+        for gap in patient_gaps
+        if gap["category"] == "quality_measure"
+    }
+    assert quality_gap_ids == {"Q005", "Q008", "Q236", "Q377"}
