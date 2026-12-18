@@ -1,6 +1,6 @@
 # ASM-HF Pre-Visit Review Prototype
 
-A synthetic-data heart-failure care-gap prototype with a browser-only pre-visit review frontend and a FastAPI backend.
+A synthetic-data heart-failure care-gap prototype with a React pre-visit review frontend connected to a FastAPI backend.
 
 > **Prototype notice:** This project is not clinical or financial advice and does not calculate official CMS performance. Verify current measure specifications and value sets before relying on any result. Use synthetic data or de-identified internal IDs only.
 
@@ -45,14 +45,17 @@ Useful URLs:
 
 ## Start the frontend
 
-The frontend is currently a standalone prototype and is **not connected to the backend**. Its patient panel is held in React memory for the current page session; refreshing clears it.
+The frontend loads the synthetic patient list and patient-specific care-gap reports from the FastAPI backend. It does not create or calculate clinical findings in the browser.
 
 ### Install frontend dependencies
 
 ```bash
 cd frontend
 npm ci
+cp .env.example .env
 ```
+
+The default API URL is `http://127.0.0.1:8000`. Change `VITE_API_BASE_URL` in `frontend/.env` if the backend is hosted elsewhere. Restart Vite after changing this value.
 
 ### Run the frontend from this workspace location
 
@@ -80,7 +83,7 @@ Open two terminals:
 1. Start the backend from `backend/` using the API command above.
 2. Start the frontend from `frontend/` using the production-preview commands above.
 
-They run on separate ports. The frontend does not make API requests yet, so starting both does not connect them.
+They run on separate ports. The backend allows the local Vite development and preview origins through CORS. Select a synthetic patient in the frontend to load that patient's backend-generated care-gap report.
 
 ## Run backend tests
 

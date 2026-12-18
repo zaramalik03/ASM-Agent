@@ -13,19 +13,19 @@ def build_cds_response(gaps: List[Dict[str, Any]]) -> Dict[str, Any]:
             continue
 
         indicator = "warning" if gap.get("category") == "blood_pressure" else "info"
-        cards.append(
-            {
-                "uuid": gap["gap_id"],
-                "summary": gap["title"],
+        cards.append({
+                "uuid": gap.get("gap_id"),
+                "summary": gap.get("title", "Care gap identified"),
                 "indicator": indicator,
                 "detail": (
-                    f"Patient: {gap['patient_id']}. "
-                    f"Rule: {gap['rule_id']}. "
-                    f"Evidence: {gap['evidence']}"
+                    f"Patient: {gap.get('patient_id')}. "
+                    f"Rule: {gap.get('rule_id')}. "
+                    f"Evidence: {gap.get('evidence', {})}"
                 ),
-                "source": {"label": "ASM-HF Care Gap Engine"},
-            }
-        )
+                "source": {
+                    "label": "ASM-Agent Care Gap Engine"
+                },
+        })
     return {"cards": cards}
 
 

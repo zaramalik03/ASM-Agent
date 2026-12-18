@@ -1,9 +1,8 @@
 from contextlib import asynccontextmanager
 from datetime import date
 from typing import Optional
-
 from fastapi import FastAPI, HTTPException, Request
-
+from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes.cds_hooks import build_cds_response
 from app.services.pipeline_services import CareGapPipeline
 
@@ -25,6 +24,18 @@ app = FastAPI(
     title="ASM-Agent Clinical Decision Support",
     description="Synthetic FHIR care-gap detection prototype",
     lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:4173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
