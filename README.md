@@ -1,98 +1,112 @@
-<!-- Document file installation, startup commands, verification steps, and synthetic-demo limitations -->
+<!-- Document setup, startup, verification, and the synthetic-demo limitations. -->
 
 # ASM-HF Pre-Visit Review Prototype
 
 A synthetic-data heart-failure care-gap prototype with a React pre-visit review frontend connected to a FastAPI backend.
 
-> **Prototype notice:** This project is not clinical or financial advice and does not calculate official CMS performance. Verify current measure specifications and value sets before relying on any result. Use synthetic data or de-identified internal IDs only.
+> **Prototype notice:** This project is not clinical or financial advice and does not calculate official CMS performance. Verify current measure specifications and value sets before relying on any result. Use synthetic data only; the backend may return generated patient names for this synthetic demo.
 
 ## Requirements
 
+- macOS or Linux terminal (commands below use `source` and `cp`)
 - Python 3.9 or newer
 - Node.js 20.19 or newer, or 22.12 or newer (required by the current Vite version)
 - npm
+- Git, if cloning the repository
 
-## Start the backend
+## First-time setup
 
-The backend reads local FHIR JSON Bundles from `backend/data/raw/fhir/`. Run it from the `backend` directory so Python can import the `app` package.
+### 1. Get the project
 
-### First-time setup
+If you have not cloned the repository yet:
+
+```bash
+cd ~/Documents
+git clone https://github.com/zaramalik03/ASM-Agent.git
+cd ASM-Agent
+```
+
+If you already have the project, open its root folder (`ASM-Agent`) in VS Code and open a terminal there. The repository should be in a path without a colon so Vite can serve files correctly.
+
+### 2. Set up the backend
+
+Run these commands from the repository root:
 
 ```bash
 cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install fastapi uvicorn
+python -m pip install fastapi httpx uvicorn pytest
 ```
 
-There is currently no backend `requirements.txt`; the commands above install the runtime dependencies used to serve the API.
+Install its runtime and test packages with the command above. Activate `.venv` again in any new backend terminal before running the API or tests.
 
-### Start the API
+### 3. Set up the frontend
 
-In a terminal, from the `backend` directory:
-
-```bash
-source .venv/bin/activate
-python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
-
-Stop the server with **Ctrl+C**.
-
-Useful URLs:
-
-- Health check: <http://127.0.0.1:8000/health>
-- Interactive API docs: <http://127.0.0.1:8000/docs>
-- Care-gap report: <http://127.0.0.1:8000/reports/care-gaps>
-
-## Start the frontend
-
-The frontend loads the synthetic patient list and patient-specific care-gap reports from the FastAPI backend. It does not create or calculate clinical findings in the browser.
-
-### Install frontend dependencies
+From the repository root, install the exact versions recorded in the lockfile:
 
 ```bash
 cd frontend
 npm ci
-cp .env.example .env
 ```
 
-The default API URL is `http://127.0.0.1:8000`. Change `VITE_API_BASE_URL` in `frontend/.env` if the backend is hosted elsewhere. Restart Vite after changing this value.
-
-### Run the frontend from this workspace location
-
-The repository path contains a colon (`work:internship prep`). Vite's development server rejects that path with a 403, so use its production preview:
+The frontend defaults to the local backend URL `http://127.0.0.1:8000`. To override it, copy the example environment file if you do not already have a `frontend/.env`:
 
 ```bash
-./node_modules/.bin/vite build
-./node_modules/.bin/vite preview --host 127.0.0.1 --port 4173
+cp -n .env.example .env
 ```
 
-Open <http://127.0.0.1:4173/>. Stop the preview server with **Ctrl+C**. Rebuild after frontend code changes before refreshing the page.
+Edit `VITE_API_BASE_URL` in `frontend/.env` if the backend uses another URL. Restart Vite after changing it. The `.env` file is local and should not be committed.
 
-For Vite hot reload, move or clone the repository to a path without a colon, then run this from `frontend/`:
+## Run the application
+
+Run the backend and frontend in **two separate terminals**. In each terminal, start from the repository root.
+
+### Terminal 1: backend
 
 ```bash
+cd backend
+source .venv/bin/activate
+uvicorn app.main:app --reload
+```
+
+The API is available at <http://127.0.0.1:8000>. Useful endpoints:
+
+- Health check: <http://127.0.0.1:8000/health>
+- Interactive API docs: <http://127.0.0.1:8000/docs>
+- Population report: <http://127.0.0.1:8000/reports/care-gaps>
+- Patient list: <http://127.0.0.1:8000/patients>
+
+### Terminal 2: frontend
+
+```bash
+cd frontend
+npm run build
 npm run dev -- --host 127.0.0.1
 ```
 
-The development server will print its URL, normally <http://127.0.0.1:5173/>.
+Open the URL Vite prints, normally <http://127.0.0.1:5173/>. Choose a synthetic patient to load the backend-generated review and care-gap report. Both servers stop with **Ctrl+C**.
 
-## Run frontend and backend together
-
-Open two terminals:
-
-1. Start the backend from `backend/` using the API command above.
-2. Start the frontend from `frontend/` using the production-preview commands above.
-
-They run on separate ports. The backend allows the local Vite development and preview origins through CORS. Select a synthetic patient in the frontend to load that patient's backend-generated care-gap report.
-
-## Run backend tests
+## Verify the setup
 
 With the backend virtual environment activated:
 
 ```bash
 cd backend
-python -m pip install pytest
 python -m pytest -q
 ```
+
+In another terminal:
+
+```bash
+cd frontend
+node --test src/previsitReview.test.js
+npm run build
+```
+
+## Data and measure configuration
+
+FHIR JSON Bundles are read from `backend/data/raw/fhir/`. They are synthetic fixtures; do not replace them with identifiable patient data.
+
+Clinical measure code lists are intentionally not guessed or bundled. Where a required, licensed value set is not configured, the related measure remains `not_calculable`. Q492 and episode-based cost are claims-based CMS measures; this prototype reports drivers and does not calculate their scores or costs.
