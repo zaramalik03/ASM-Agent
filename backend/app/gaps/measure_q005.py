@@ -1,7 +1,7 @@
 import re
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Set, Tuple
-
+from app.gaps.heart_failure import HEART_FAILURE_CODES
 from app.fhir.references import get_patient_for, resolve_reference
 from app.models import FHIRDataset
 
@@ -15,7 +15,6 @@ CPT_SYSTEMS = {
     "https://www.ama-assn.org/go/cpt",
 }
 
-LOCAL_HEART_FAILURE_CODES = {"88805009"}
 Q005_MEDICATIONS = re.compile(
     r"\b(captopril|enalapril|fosinopril|lisinopril|perindopril|quinapril|"
     r"ramipril|trandolapril|candesartan|losartan|valsartan|sacubitril)\b",
@@ -115,6 +114,7 @@ def _has_active_hf(
     resources: List[Dict[str, Any]],
     encounter_date: date,
     heart_failure_icd_codes: Set[str],
+    hf_snomed_codes: Set[str],
 ) -> bool:
     for condition in resources:
         if condition.get("resourceType") != "Condition":
@@ -125,7 +125,7 @@ def _has_active_hf(
                 system == "http://hl7.org/fhir/sid/icd-10-cm"
                 and code in heart_failure_icd_codes
             )
-            or (system == SNOMED_SYSTEM and code in LOCAL_HEART_FAILURE_CODES)
+            or (system == SNOMED_SYSTEM and code in hf_snomed_codes)
             for system, code in condition_codes
         ):
             continue
@@ -373,10 +373,15 @@ def calculate_q005(
     outpatient_cpt_codes: Set[str],
     inpatient_discharge_cpt_codes: Set[str],
     heart_failure_icd_codes: Set[str],
+    heart_failure_snomed_codes: Optional[Set[str]] = None,
 ) -> Dict[str, Any]:
     if performance_start > performance_end:
         raise ValueError("performance_start must be on or before performance_end")
-
+    hf_snomed_codes = (
+        HEART_FAILURE_CODES
+        if heart_failure_snomed_codes is None
+        else heart_failure_snomed_codes
+    )
     patients = {
         patient.get("id"): patient
         for patient in dataset.resources_by_type.get("Patient", [])
@@ -433,6 +438,7 @@ def calculate_q005(
                         resources,
                         encounter_date,
                         heart_failure_icd_codes,
+                        hf_snomed_codes,
                     )
                     or not _has_lvsd(resources, encounter_date)
                 ):
@@ -477,6 +483,7 @@ def calculate_q005(
                     resources,
                     encounter_date,
                     heart_failure_icd_codes,
+                    hf_snomed_codes,
                 )
                 or not _has_lvsd(resources, encounter_date)
             ):

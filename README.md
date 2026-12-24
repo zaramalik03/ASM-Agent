@@ -1,3 +1,5 @@
+<!-- Document file installation, startup commands, verification steps, and synthetic-demo limitations -->
+
 # ASM-HF Pre-Visit Review Prototype
 
 A synthetic-data heart-failure care-gap prototype with a React pre-visit review frontend connected to a FastAPI backend.

@@ -1,0 +1,32 @@
+{
+  "_readme": "Copy to value_sets.json (or point ASM_VALUE_SETS_PATH at your file) and fill in codes from your licensed CPT, ICD-10-CM and instrument sources. Empty lists mean 'not configured': the measure then stays 'not calculable' instead of being guessed. Do not commit licensed code lists to a public repository. 'utilization' and 'therapy' are optional: echocardiography procedure codes, extra heart-failure encounter reason codes (for example ICD-10-CM), and ingredient names for MRA and SGLT2 inhibitor. Left empty, those fields show as unavailable.",
+  "Q005": {
+    "outpatient_cpt_codes": [],
+    "inpatient_discharge_cpt_codes": [],
+    "heart_failure_icd_codes": []
+  },
+  "Q008": {
+    "outpatient_cpt_codes": [],
+    "inpatient_discharge_cpt_codes": [],
+    "heart_failure_icd_codes": [],
+    "beta_blocker_rxnorm_codes": []
+  },
+  "Q236": {
+    "qualifying_cpt_codes": [],
+    "hypertension_icd_codes": []
+  },
+  "Q377": {
+    "outpatient_cpt_codes": [],
+    "heart_failure_icd_codes": [],
+    "functional_status_instrument_ids": [],
+    "exclusion_codes": []
+  },
+  "utilization": {
+    "echocardiography_codes": [],
+    "heart_failure_reason_codes": []
+  },
+  "therapy": {
+    "mra_ingredient_names": [],
+    "sglt2_inhibitor_ingredient_names": []
+  }
+}

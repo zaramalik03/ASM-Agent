@@ -1,9 +1,11 @@
 from app.fhir.references import get_patient_for
 from app.models import FHIRDataset
+from typing import Optional, Set
 
 SNOMED_SYSTEM = "http://snomed.info/sct"
 HEART_FAILURE_CODES = {"88805009"}
 
+# Licensed ICD-10 and SNOMED value sets must be supplied before using non-Synthea data.
 
 def _has_code(concept: object, system: str, codes: set[str]) -> bool:
     if not isinstance(concept, dict):
@@ -20,15 +22,22 @@ def _has_code(concept: object, system: str, codes: set[str]) -> bool:
         )
     )
 
-
-def identify_heart_failure_patients(dataset: FHIRDataset) -> set[str]:
+def identify_heart_failure_patients(
+    dataset: FHIRDataset,
+    heart_failure_snomed_codes: Optional[Set[str]] = None,
+) -> set[str]:
+    recognized_codes = (
+        HEART_FAILURE_CODES
+        if heart_failure_snomed_codes is None
+        else heart_failure_snomed_codes
+    )
     patient_ids = set()
 
     for condition in dataset.resources_by_type.get("Condition", []):
         if not _has_code(
             condition.get("code"),
             SNOMED_SYSTEM,
-            HEART_FAILURE_CODES,
+            recognized_codes,
         ):
             continue
 

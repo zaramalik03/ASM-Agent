@@ -251,9 +251,9 @@ def evaluate_bp_gaps(
                 patient_id=patient_id,
                 rule_id="bp-measurement-overdue",
                 title=(
-                    "No valid blood-pressure reading"
+                    "Blood pressure monitoring reminder: no valid reading documented"
                     if latest is None
-                    else "Blood-pressure reading is overdue"
+                    else "Blood pressure monitoring reminder: reading is overdue"
                 ),
                 status="open",
                 evidence={

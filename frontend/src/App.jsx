@@ -1,19 +1,73 @@
-import { useEffect, useMemo, useState } from "react";
-import { api } from "./services/api";
+import { useEffect, useMemo, useRef, useState } from "react";
 import "./App.css";
+import ManualPanel from "./ManualPanel.jsx";
+import {
+  patientName,
+  patientOptionLabel,
+  renderBriefText,
+  entryFromBackendReport,
+  formForBackendPatient,
+  upsertEntry,
+} from "./previsitReview.js";
+
+// Connect the patient screen to synthetic FHIR reports, display patient names, and add the review-panel workflow
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000"
+).replace(/\/+$/, "");
+
+async function request(endpoint, options = {}) {
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}${endpoint}`, {
+      ...options,
+      headers: {
+        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...options.headers,
+      },
+    });
+  } catch {
+    throw new Error("Backend unavailable. Check that it is running and that VITE_API_BASE_URL and allowed origins are correct.");
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(typeof data?.detail === "string" ? data.detail : `Backend request failed (${response.status}).`);
+  }
+  if (!data || typeof data !== "object") {
+    throw new Error("The backend returned an invalid JSON response.");
+  }
+  return data;
+}
+
+const api = {
+  getPatients: () => request("/patients"),
+  getPatientGaps: (id) => request(`/patients/${encodeURIComponent(id)}/care-gaps`),
+  runPatientViewHook: (patientId) => request("/cds-services/care-gaps", {
+    method: "POST",
+    body: JSON.stringify({
+      hook: "patient-view",
+      hookInstance: crypto.randomUUID(),
+      context: { patientId },
+    }),
+  }),
+};
 
 function App() {
   const [backendPatients, setBackendPatients] = useState([]);
   const [selectedPatientReport, setSelectedPatientReport] = useState(null);
   const [selectedPatientId, setSelectedPatientId] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [patientsLoaded, setPatientsLoaded] = useState(false);
+  const requestVersion = useRef(0);
   const [apiError, setApiError] = useState("");
   const [copyMessage, setCopyMessage] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const [activeNav, setActiveNav] = useState("patients");
   const [cdsCards, setCdsCards] = useState([]);
-  const [cdsLoading, setCdsLoading] = useState([]);
-  const [cdsError, setCdsError] = useState([]);
+  const [cdsLoading, setCdsLoading] = useState(false);
+  const [cdsError, setCdsError] = useState("");
+  // Session-only review panel: manual entries and backend patients added by hand.
+  const [panel, setPanel] = useState([]);
+  const [prefill, setPrefill] = useState(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -22,9 +76,14 @@ function App() {
       try {
         setLoading(true);
         setApiError("");
+        setPatientsLoaded(false);
         const data = await api.getPatients();
         if (!cancelled) {
-          setBackendPatients(data.patients ?? []);
+          if (!Array.isArray(data.patients)) {
+            throw new Error("The backend did not return a patient list.");
+          }
+          setBackendPatients(data.patients);
+          setPatientsLoaded(true);
         }
       } catch (error) {
         if (!cancelled) {
@@ -45,7 +104,7 @@ function App() {
     };
   }, [reloadKey]);
 
-  const patientCount = backendPatients.length;
+  const patientCount = patientsLoaded ? backendPatients.length : "Unavailable";
   const totalGapCount = useMemo(
     () =>
       backendPatients.reduce(
@@ -60,7 +119,10 @@ function App() {
   );
 
   async function openPatient(patientId) {
+    const version = ++requestVersion.current;
+    setCopyMessage("");
     setSelectedPatientId(patientId);
+    setActiveNav("briefs");
     setSelectedPatientReport(null);
 
     setCdsCards([]);
@@ -72,9 +134,10 @@ function App() {
 
     try {
       const [reportResult, cdsResult] = await Promise.allSettled([
-        Promise.resolve(patientId),
+        api.getPatientGaps(patientId),
         api.runPatientViewHook(patientId),
       ]);
+      if (version !== requestVersion.current) return;
       if (reportResult.status === "fulfilled") {
         setSelectedPatientReport(reportResult.value);
 
@@ -99,30 +162,24 @@ function App() {
         );
       }
     } catch (error) {
+      if (version !== requestVersion.current) return;
       setApiError(
         error instanceof Error
           ? error.message
           : "Could not load this patient's care-gap report.",
       );
     } finally {
-      setLoading(false);
-      setCdsLoading(false);
+      if (version === requestVersion.current) {
+        setLoading(false);
+        setCdsLoading(false);
+      }
     }
   }
 
   async function copyReport() {
     if (!selectedPatientReport) return;
 
-    const gaps = selectedPatientReport.care_gaps ?? [];
-    const text = [
-      `Patient ${selectedPatientId} care-gap report`,
-      `As of: ${selectedPatientReport.as_of}`,
-      `Reported gaps: ${selectedPatientReport.gap_count}`,
-      ...gaps.map(
-        (gap) =>
-          `- ${gap.title} (${gap.rule_id}; ${gap.status})\n  Evidence: ${JSON.stringify(gap.evidence ?? {})}`,
-      ),
-    ].join("\n");
+    const text = renderBriefText(entryFromBackendReport(selectedPatientId, selectedPatientReport));
 
     try {
       await navigator.clipboard.writeText(text);
@@ -132,6 +189,38 @@ function App() {
     }
     window.setTimeout(() => setCopyMessage(""), 3000);
   }
+
+  function addSelectedToPanel() {
+    if (!selectedPatientReport || !selectedPatientId) return;
+    setPanel((current) =>
+      current.some((entry) => entry.id === selectedPatientId && entry.source === "combined")
+        ? current
+        : upsertEntry(current, entryFromBackendReport(selectedPatientId, selectedPatientReport)),
+    );
+    setCopyMessage("Added to the panel below.");
+    window.setTimeout(() => setCopyMessage(""), 3000);
+  }
+
+  // Opens the intake form for the selected backend patient. Only the ID and the
+  // age (from the birth date) are carried over; every other field stays blank.
+  function enterMissingFields() {
+    if (!selectedPatientReport || !selectedPatientId) return;
+    const patient = backendPatients.find((item) => item.patient_id === selectedPatientId);
+    setPanel((current) =>
+      current.some((entry) => entry.id === selectedPatientId)
+        ? current
+        : upsertEntry(current, entryFromBackendReport(selectedPatientId, selectedPatientReport)),
+    );
+    setPrefill({
+      form: formForBackendPatient(
+        selectedPatientId,
+        patient?.birth_date ?? patient?.birthDate,
+        selectedPatientReport.as_of,
+      ),
+    });
+  }
+
+  const selectedEntry = selectedPatientReport ? entryFromBackendReport(selectedPatientId, selectedPatientReport) : null;
 
   const navTo = (id) => {
     setActiveNav(id);
@@ -179,12 +268,25 @@ function App() {
           >
             <span className="nav-icon">≡</span> Care-gap report
           </button>
+          <button
+            className={activeNav === "intake" ? "nav-link active" : "nav-link"}
+            onClick={() => navTo("intake")}
+          >
+            <span className="nav-icon">✎</span> Manual intake
+          </button>
+          <button
+            className={activeNav === "review-panel" ? "nav-link active" : "nav-link"}
+            onClick={() => navTo("review-panel")}
+          >
+            <span className="nav-icon">☰</span> Review panel
+            <span className="nav-count">{panel.length}</span>
+          </button>
         </nav>
         <div className="sidebar-bottom">
           <div className="local-badge">
             <span className="local-indicator" />
             {apiError
-              ? "BACKEND UNAVAILABLE"
+              ? "BACKEND REQUEST FAILED"
               : loading && backendPatients.length === 0
                 ? "CONNECTING"
                 : "BACKEND CONNECTED"}
@@ -258,7 +360,7 @@ function App() {
               <button
                 className="button button-outline"
                 onClick={() =>
-                  selectedPatientId
+                  patientsLoaded && selectedPatientId
                     ? openPatient(selectedPatientId)
                     : setReloadKey((key) => key + 1)
                 }
@@ -285,6 +387,7 @@ function App() {
                 <span>Available patients</span>
                 <select
                   value={selectedPatientId ?? ""}
+                  disabled={!patientsLoaded}
                   onChange={(event) => {
                     if (event.target.value) {
                       openPatient(event.target.value);
@@ -297,7 +400,7 @@ function App() {
                       key={patient.patient_id}
                       value={patient.patient_id}
                     >
-                      {patient.patient_id}
+                      {patientOptionLabel(patient, backendPatients)}
                     </option>
                   ))}
                 </select>
@@ -321,7 +424,7 @@ function App() {
                   <span className="summary-icon">!</span>
                   <span>REPORTED CARE GAPS</span>
                 </div>
-                <strong>{totalGapCount}</strong>
+                <strong>{patientsLoaded ? totalGapCount : "Unavailable"}</strong>
                 <small>Across backend-listed patients</small>
               </article>
               <article className="summary-card">
@@ -337,7 +440,7 @@ function App() {
                   <span className="summary-icon summary-icon-green">✓</span>
                   <span>PATIENTS WITH GAPS</span>
                 </div>
-                <strong>{patientsWithGaps}</strong>
+                <strong>{patientsLoaded ? patientsWithGaps : "Unavailable"}</strong>
                 <small>Per backend gap counts</small>
               </article>
             </div>
@@ -372,8 +475,8 @@ function App() {
               <div className="empty-briefs">
                 <span className="empty-brief-icon">≡</span>
                 <div>
-                  <strong>No patient selected</strong>
-                  <p>Select a patient above to load their report.</p>
+                  <strong>{selectedPatientId ? "Patient report unavailable" : "No patient selected"}</strong>
+                  <p>{selectedPatientId ? "Use Retry above to request this patient's report again." : "Select a patient above to load their report."}</p>
                 </div>
               </div>
             ) : (
@@ -384,7 +487,7 @@ function App() {
                       {selectedPatientId.slice(0, 2).toUpperCase()}
                     </span>
                     <div>
-                      <strong>{selectedPatientId}</strong>
+                      <strong>{patientName(selectedPatientReport.patient, selectedPatientId)}</strong>
                       <span>
                         Report as of {selectedPatientReport.as_of}
                         {selectedPatientReport.heart_failure_cohort_member !==
@@ -451,6 +554,22 @@ function App() {
                     ))}
                   </div>
                 )}
+                <section className="missing-fields" aria-label="Synthetic FHIR review results">
+                  <div className="missing-fields-heading"><div>
+                    <h3>Synthetic FHIR review results</h3>
+                    <p>Same brief format as manual intake. Clinical checks, not official CMS results.</p>
+                  </div></div>
+                  <div className="brief-findings">
+                    {selectedEntry.findings.map((item, index) => (
+                      <div className={`finding finding-${item.status === "not_calculable" ? "review" : item.status}`} key={`${item.tag}-${index}`}>
+                        <span className={`status-icon status-icon-${item.status === "action" ? "action" : item.status === "ok" ? "ok" : "review"}`} aria-hidden="true">{item.status === "action" ? "!" : item.status === "ok" ? "✓" : "?"}</span>
+                        <span className="finding-tag">{item.tag}</span>
+                        <div className="finding-copy"><strong>{item.title}</strong>{item.detail && <p>{item.detail}</p>}</div>
+                        <span className="finding-status">{item.status.replaceAll("_", " ").toUpperCase()}</span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
                 <section className="cds-section">
                   <div className="cds-section-heading">
                     <h3>CDS Hooks recommendations</h3>
@@ -494,18 +613,55 @@ function App() {
                     </div>
                   )}
                 </section>
+                <section className="missing-fields">
+                  <div className="missing-fields-heading">
+                    <div>
+                      <h3>Pre-visit fields</h3>
+                      <p>
+                        Structured FHIR facts are shown with their dates and sources.
+                        Missing data is unavailable, never estimated.
+                      </p>
+                    </div>
+                    <button
+                      className="button button-small"
+                      onClick={enterMissingFields}
+                      type="button"
+                    >
+                      Enter these fields
+                    </button>
+                  </div>
+                  <dl className="previsit-fields">
+                    {selectedEntry.fields.map((field) => (
+                      <div className={field.recorded ? "" : "is-missing"} key={field.label}>
+                        <dt>{field.label}</dt>
+                        <dd>{field.value}</dd>
+                        {field.date && <small>Dated {field.date}</small>}
+                        {field.source && <small>Source: {field.source}</small>}
+                      </div>
+                    ))}
+                  </dl>
+                </section>
                 <footer className="brief-footer">
                   <span>
                     Results are returned by the synthetic-data care-gap
                     backend.
                   </span>
-                  <button
-                    className="button button-small"
-                    onClick={copyReport}
-                    type="button"
-                  >
-                    <span>▣</span> Copy report
-                  </button>
+                  <span className="brief-footer-actions">
+                    <button
+                      className="button button-small"
+                      onClick={addSelectedToPanel}
+                      type="button"
+                    >
+                      <span aria-hidden="true">＋</span> Add to panel
+                    </button>
+                    <button
+                      className="button button-small"
+                      onClick={copyReport}
+                      type="button"
+                    >
+                      <span>▣</span> Copy report
+                    </button>
+                  </span>
                 </footer>
               </article>
             )}
@@ -513,6 +669,8 @@ function App() {
               {copyMessage}
             </span>
           </section>
+
+          <ManualPanel panel={panel} setPanel={setPanel} prefill={prefill} />
 
           <section className="facts-card">
             <div className="facts-heading">
@@ -555,8 +713,8 @@ function App() {
               ASM.HF <i /> Pre-visit review prototype
             </span>
             <span>
-              Synthetic backend data <i className="footer-green-dot" /> API
-              connected
+              Synthetic backend data <i className="footer-green-dot" />
+              {apiError ? "Request failed" : loading ? "Loading" : "API connected"}
             </span>
           </footer>
         </div>

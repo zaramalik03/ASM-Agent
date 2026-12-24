@@ -1,9 +1,17 @@
+"""Include synthetic patient names and structured reviews; cache report computations by date."""
+
 from datetime import date
 from pathlib import Path
 from typing import Any, Optional, Protocol
 from app.fhir.parser import load_fhir_directory
 from app.models import FHIRDataset
+from app.services.patient_review import (
+    build_brief,
+    build_panel_summary,
+    build_population_review,
+)
 from app.services.report_service import build_care_gap_report, get_patient_gaps
+from app.services.value_sets import MeasureValueSets
 
 class DatasetProvider(Protocol):
     def load(self) -> FHIRDataset:
@@ -35,15 +43,24 @@ class CareGapPipeline:
         provider: Optional[DatasetProvider] = None,
         as_of: Optional[date] = None,
         overdue_days: int = 365,
+        measure_value_sets: Optional[MeasureValueSets] = None,
     ):
         self.provider = provider or LocalFHIRProvider()
         self.overdue_days = overdue_days
         self.dataset: Optional[FHIRDataset] = None
-        self.as_of = as_of or date.today()
+        # A fixed report date is optional; without it the date is resolved on
+        # every call so it does not go stale after midnight.
+        self.as_of = as_of
+        self.measure_value_sets: MeasureValueSets = measure_value_sets or {}
+        self._cache: dict[date, dict[str, Any]] = {}
+
+    def _report_date(self, as_of: Optional[date] = None) -> date:
+        return as_of or self.as_of or date.today()
 
 
     def load(self) -> FHIRDataset:
         self.dataset = self.provider.load()
+        self._cache.clear()
         return self.dataset
 
     def refresh(self) -> FHIRDataset:
@@ -64,17 +81,58 @@ class CareGapPipeline:
             "active": patient.get("active"),
         }
 
+    def _computed(self, as_of: Optional[date] = None) -> dict[str, Any]:
+        """Build (once per report date) the clinical report and patient reviews."""
+        report_date = self._report_date(as_of)
+        cached = self._cache.get(report_date)
+        if cached is None:
+            dataset = self.get_dataset()
+            clinical_report = build_care_gap_report(
+                dataset,
+                as_of=report_date,
+                overdue_days=self.overdue_days,
+                measure_value_sets=self.measure_value_sets,
+            )
+            cached = {
+                "clinical_report": clinical_report,
+                "reviews": build_population_review(
+                    dataset,
+                    clinical_report,
+                    report_date,
+                    self.measure_value_sets,
+                ),
+            }
+            self._cache = {report_date: cached}
+        return cached
+
+    def get_patient_review(
+        self,
+        patient_id: str,
+        as_of: Optional[date] = None,
+    ) -> Optional[dict[str, Any]]:
+        return self._computed(as_of)["reviews"].get(patient_id)
+
+    def get_patient_brief(
+        self,
+        patient_id: str,
+        as_of: Optional[date] = None,
+    ) -> Optional[dict[str, Any]]:
+        review = self.get_patient_review(patient_id, as_of)
+        return build_brief(review) if review is not None else None
+
+    def get_panel_summary(self, as_of: Optional[date] = None) -> dict[str, Any]:
+        return build_panel_summary(
+            self._computed(as_of)["reviews"],
+            self._report_date(as_of),
+        )
+
     def build_population_report(
         self,
         as_of: Optional[date] = None
     ) -> dict[str, Any]:
         dataset = self.get_dataset()
-
-        clinical_report = build_care_gap_report(
-            dataset,
-            as_of=as_of or self.as_of,
-            overdue_days=self.overdue_days
-        )
+        report_date = self._report_date(as_of)
+        clinical_report = self._computed(report_date)["clinical_report"]
         patient_reports = []
         total_gap_count = 0
         for patient in dataset.resources_by_type.get("Patient", []):
@@ -92,7 +150,7 @@ class CareGapPipeline:
         patient_reports.sort(key=lambda x: x["patient"]["id"], reverse=True)
 
         return {
-            "as_of": (as_of or self.as_of).isoformat(),
+            "as_of": report_date.isoformat(),
             "patient_count": len(patient_reports),
             "patients_with_gaps": sum(1 for report in patient_reports if report["gap_count"] > 0),
             "overdue_days": self.overdue_days,
@@ -123,5 +181,6 @@ class CareGapPipeline:
                     "care_gaps": patient_report["care_gaps"],
                     "gap_count": patient_report["gap_count"],
                     "patient_id": patient_id,
+                    "review": self.get_patient_review(patient_id, as_of),
                 }
         return None

@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Set, Tuple
+from app.gaps.heart_failure import HEART_FAILURE_CODES
 
 from app.gaps.measure_common import (
     ICD10_CM_SYSTEM,
@@ -15,9 +16,7 @@ from app.gaps.measure_common import (
 )
 from app.models import FHIRDataset
 
-
 CMS_Q377_VERSION = "2026"
-HEART_FAILURE_SNOMED_CODES = {"88805009"}
 
 
 def _has_hf_during(
@@ -25,11 +24,12 @@ def _has_hf_during(
     performance_start: date,
     performance_end: date,
     heart_failure_icd_codes: Set[str],
+    heart_failure_snomed_codes: Set[str],
 ) -> bool:
     accepted_codes = {
         (ICD10_CM_SYSTEM, code) for code in heart_failure_icd_codes
     } | {
-        (SNOMED_SYSTEM, code) for code in HEART_FAILURE_SNOMED_CODES
+        (SNOMED_SYSTEM, code) for code in heart_failure_snomed_codes
     }
     for condition in resources:
         if condition.get("resourceType") != "Condition":
@@ -110,6 +110,32 @@ def _assessment_instrument(response: Dict[str, Any]) -> str:
             return value
     return ""
 
+def _has_structured_result(response: Dict[str, Any]) -> bool:
+    def has_answer(items: Any) -> bool:
+        if not isinstance(items, list):
+            return False
+
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+
+            answers = item.get("answer")
+            if isinstance(answers, list):
+                for answer in answers:
+                    if not isinstance(answer, dict):
+                        continue
+                    if any(key.startswith("value") for key in answer):
+                        return True
+                    if has_answer(answer.get("item")):
+                        return True
+
+            if has_answer(item.get("item")):
+                return True
+
+        return False
+
+    return has_answer(response.get("item"))
+
 
 def _references_encounter(
     response: Dict[str, Any],
@@ -170,10 +196,15 @@ def calculate_q377(
     heart_failure_icd_codes: Set[str],
     functional_status_instrument_ids: Set[str],
     exclusion_codes: Set[str],
+    heart_failure_snomed_codes: Optional[Set[str]] = None,
 ) -> Dict[str, Any]:
     if performance_start > performance_end:
         raise ValueError("performance_start must be on or before performance_end")
-
+    hf_snomed_codes = (
+        HEART_FAILURE_CODES
+        if heart_failure_snomed_codes is None
+        else heart_failure_snomed_codes
+    )
     patients = {
         patient.get("id"): patient
         for patient in dataset.resources_by_type.get("Patient", [])
@@ -211,6 +242,7 @@ def calculate_q377(
             performance_start,
             performance_end,
             heart_failure_icd_codes,
+            hf_snomed_codes,
         ):
             continue
         if _has_exclusion(
@@ -238,6 +270,8 @@ def calculate_q377(
                 or not performance_start <= assessed_on <= performance_end
             ):
                 continue
+            if not _has_structured_result(response):
+                continue
             assessments.append((assessed_on, instrument, response))
 
         initial_assessments = [
@@ -260,24 +294,41 @@ def calculate_q377(
                 completed_pair = True
                 break
 
+        outcome = (
+            "not_calculable"
+            if len(assessments) < 2
+            else "performance_met"
+            if completed_pair
+            else "performance_not_met"
+        )
         cases.append(
             {
                 "patient_id": patient_id,
-                "outcome": (
-                    "performance_met" if completed_pair else "performance_not_met"
-                ),
+                "outcome": outcome,
                 "functional_status_assessment_pair_found": completed_pair,
             }
         )
 
     denominator = len(cases) + exclusions
-    numerator = sum(case["outcome"] == "performance_met" for case in cases)
     effective_denominator = denominator - exclusions
+    has_uncalculable_cases = any(
+        case["outcome"] == "not_calculable" for case in cases
+    )
+    is_calculable = effective_denominator > 0 and not has_uncalculable_cases
+    numerator = (
+        sum(case["outcome"] == "performance_met" for case in cases)
+        if is_calculable
+        else None
+    )
     issues = [
         "Prototype of the 2026 CMS90v15/Q377 criteria; validate encounter, diagnosis, instrument, and exclusion value sets before MIPS use.",
         "Only completed FHIR QuestionnaireResponse resources with configured instrument identifiers are evaluated; Observation-only or scanned assessments are not interpreted.",
         "The synthetic dataset currently lacks Questionnaire/QuestionnaireResponse resources, so assessment completion cannot be demonstrated from those fixtures.",
     ]
+    if has_uncalculable_cases:
+        issues.append(
+            "One or more eligible patients lack two structured functional-status results."
+        )
     if not functional_status_instrument_ids:
         issues.append(
             "No supported functional-status instrument identifiers were configured; the numerator cannot be established."
@@ -296,10 +347,10 @@ def calculate_q377(
         "numerator": numerator,
         "performance_rate": (
             round(numerator / effective_denominator * 100, 2)
-            if effective_denominator
+            if is_calculable
             else None
         ),
-        "status": "calculated" if effective_denominator else "not_calculable",
+        "status": "calculated" if is_calculable else "not_calculable",
         "patient_results": cases,
         "issues": issues,
     }

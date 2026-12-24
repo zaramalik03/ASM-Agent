@@ -1,6 +1,7 @@
 import re
 from datetime import date
-from typing import Any, Dict, List, Set
+from typing import Any, Dict, List, Optional, Set
+from app.gaps.heart_failure import HEART_FAILURE_CODES
 
 from app.gaps.measure_common import (
     ICD10_CM_SYSTEM,
@@ -22,7 +23,6 @@ from app.models import FHIRDataset
 
 
 CMS_Q008_VERSION = "2026"
-HEART_FAILURE_SNOMED_CODES = {"88805009"}
 RXNORM_SYSTEM = "http://www.nlm.nih.gov/research/umls/rxnorm"
 BETA_BLOCKER_NAME = re.compile(
     r"\b(bisoprolol|carvedilol|metoprolol\s+\w*\s*succinate|"
@@ -142,14 +142,20 @@ def calculate_q008(
     inpatient_discharge_cpt_codes: Set[str],
     heart_failure_icd_codes: Set[str],
     beta_blocker_rxnorm_codes: Set[str],
+    heart_failure_snomed_codes: Optional[Set[str]] = None,
 ) -> Dict[str, Any]:
     if performance_start > performance_end:
         raise ValueError("performance_start must be on or before performance_end")
+    hf_snomed_codes = (
+        HEART_FAILURE_CODES
+        if heart_failure_snomed_codes is None
+        else heart_failure_snomed_codes
+    )
 
     accepted_hf_codes = {
         (ICD10_CM_SYSTEM, code) for code in heart_failure_icd_codes
     } | {
-        (SNOMED_SYSTEM, code) for code in HEART_FAILURE_SNOMED_CODES
+        (SNOMED_SYSTEM, code) for code in hf_snomed_codes
     }
     patients = {
         patient.get("id"): patient

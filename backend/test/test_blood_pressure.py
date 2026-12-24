@@ -231,7 +231,7 @@ class BloodPressureTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertEqual(
             findings[0].title,
-            "No valid blood-pressure reading",
+            "Blood pressure monitoring reminder: no valid reading documented",
         )
 
     def test_observation_without_patient_reference_is_ignored(self):
@@ -256,7 +256,7 @@ class BloodPressureTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertEqual(
             findings[0].title,
-            "No valid blood-pressure reading",
+            "Blood pressure monitoring reminder: no valid reading documented",
         )
         self.assertEqual(
             findings[0].evidence["source_observation_ids"],
@@ -285,6 +285,13 @@ class BloodPressureTests(unittest.TestCase):
             findings[0].evidence["source_observation_ids"],
             ["before-cutoff"],
         )
+
+    def test_overdue_output_is_a_reminder_and_does_not_reference_q236(self):
+        findings = self.evaluate_observations([])
+        serialized = str([finding.to_dict() for finding in findings])
+
+        self.assertIn("monitoring reminder", serialized.lower())
+        self.assertNotIn("Q236", serialized)
 
 
 if __name__ == "__main__":

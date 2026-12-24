@@ -1,3 +1,5 @@
+/* Style manual intake, patient briefs, and review panels; fix CDS recommendation spacing */
+
 :root {
   font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #172a3a;
@@ -366,3 +368,58 @@ h2 { margin: 0 0 4px; color: var(--ink); font: 700 19px Manrope, sans-serif; let
     grid-template-columns: 19px minmax(55px, .55fr) minmax(0, 1.6fr);
   }
 }
+
+/* Manual intake, review panel and physician briefs */
+.brief-footer-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 7px; }
+.panel-footer .copy-feedback { margin-right: auto; }
+.panel-footer .panel-copy-all { margin-left: auto; }
+.form-error div + div { margin-top: 4px; }
+.finding-not_applicable .finding-copy strong,
+.finding-note .finding-copy strong { color: #6b7c88; }
+.brief-list .brief-card { scroll-margin-top: 16px; }
+
+@media (max-width: 560px) {
+  .brief-footer { align-items: flex-start; flex-direction: column; }
+  .brief-header { flex-wrap: wrap; }
+  .brief-list .finding { grid-template-columns: 19px minmax(0, 1fr); }
+  .brief-list .finding-tag,
+  .brief-list .finding-copy,
+  .brief-list .finding-status { grid-column: 2; }
+}
+
+/* Pre-visit fields: entered by hand, or unavailable from the backend */
+.missing-fields { padding: 18px 15px 6px; border-top: 1px solid #edf0f2; }
+.missing-fields-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; margin-bottom: 12px; }
+.missing-fields-heading h3 { margin: 0 0 3px; color: var(--ink); font: 700 13px Manrope, sans-serif; }
+.missing-fields-heading p { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.previsit-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 0; padding: 12px 15px; border-top: 1px solid #edf0f2; }
+.missing-fields .previsit-fields { padding: 0 0 12px; border-top: 0; }
+.previsit-fields > div { min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.previsit-fields dt { color: var(--muted); font-size: 9px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; }
+.previsit-fields dd { margin: 3px 0 0; color: var(--ink); font-size: 12px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.previsit-fields .is-missing { border-style: dashed; background: #fafbfc; }
+.previsit-fields .is-missing dd { color: #8a97a2; font-weight: 500; }
+.brief-patient { min-width: 0; }
+.brief-patient strong, .panel-row-name strong { overflow-wrap: anywhere; }
+
+/* CDS Hooks recommendation layout */
+.cds-section { padding: 22px 24px; border-top: 1px solid var(--line); }
+.cds-section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 16px; }
+.cds-section-heading h3 { margin: 0; color: var(--ink); font-size: 16px; line-height: 1.4; }
+.cds-section-heading .section-kicker { margin: 0; }
+.cds-card-list { display: grid; gap: 12px; }
+.cds-card { padding: 16px; border: 1px solid var(--line); border-radius: 8px; }
+.cds-card-header { display: flex; align-items: flex-start; gap: 10px; }
+.cds-card-indicator { flex-shrink: 0; font-size: 18px; line-height: 1.4; }
+.cds-card-header h4 { margin: 0; color: var(--ink); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.cds-card > p { margin: 10px 0 0; color: var(--ink); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.cds-card-source { margin-top: 10px; color: var(--muted); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.cds-loading, .cds-error, .cds-empty { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; font-size: 13px; line-height: 1.6; }
+
+@media (max-width: 560px) {
+  .cds-section { padding: 18px 16px; }
+  .previsit-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Dated FHIR facts: keep source text readable at desktop and phone widths. */
+.previsit-fields small { display: block; margin-top: 6px; color: var(--text-muted, #64748b); font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }

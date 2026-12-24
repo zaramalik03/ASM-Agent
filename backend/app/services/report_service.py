@@ -1,4 +1,6 @@
 
+"""Assemble patient care-gap reports with blood-pressure and medication findings."""
+
 from datetime import date
 from typing import Any, Dict, List, Optional, Set
 
@@ -93,9 +95,16 @@ def build_medication_gap_report(
         today=as_of,
         eligible_patient_ids=patient_ids,
     )
+    serialized = [finding.to_dict() for finding in findings]
+    open_gaps = [finding for finding in serialized if finding["status"] == "open"]
+    not_calculable = [
+        finding for finding in serialized if finding["status"] == "not_calculable"
+    ]
     return {
-        "gap_count": len(findings),
-        "gaps": [finding.to_dict() for finding in findings],
+        "gap_count": len(open_gaps),
+        "gaps": open_gaps,
+        "not_calculable_count": len(not_calculable),
+        "not_calculable": not_calculable,
     }
 
 

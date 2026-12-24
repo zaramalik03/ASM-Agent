@@ -13,11 +13,7 @@ def list_patients():
     return {
         "count": len(patients),
         "patients": [
-            {
-                "id": patient["id"],
-                "birthDate": patient.get("birthDate"),
-                "gender": patient.get("gender"),
-            }
+            {"id": patient["id"]}
             for patient in patients
             if isinstance(patient.get("id"), str)
         ],
@@ -30,4 +26,4 @@ def get_patient(patient_id: str):
     patient = dataset.by_type_and_id.get(("Patient", patient_id))
     if patient is None:
         raise HTTPException(status_code=404, detail="Patient not found")
-    return patient
+    return {"id": patient_id}

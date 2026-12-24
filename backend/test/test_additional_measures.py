@@ -4,8 +4,13 @@ from app.gaps.measure_q008 import calculate_q008
 from app.gaps.measure_q236 import calculate_q236
 from app.gaps.measure_q377 import calculate_q377
 from app.gaps.measure_q492 import calculate_q492
+from app.gaps.heart_failure import identify_heart_failure_patients
 from app.models import FHIRDataset
-from app.services.report_service import build_care_gap_report, get_patient_gaps
+from app.services.report_service import (
+    build_care_gap_report,
+    get_patient_gaps,
+    get_patient_not_calculable,
+)
 
 
 PATIENT_ID = "patient-1"
@@ -218,6 +223,12 @@ def test_q377_requires_same_supported_instrument_for_follow_up():
                 "status": "completed",
                 "authored": authored,
                 "questionnaire": instrument,
+                "item": [
+                    {
+                        "linkId": "synthetic-score",
+                        "answer": [{"valueInteger": 10}],
+                    }
+                ],
             },
         )
 
@@ -233,6 +244,7 @@ def test_q377_requires_same_supported_instrument_for_follow_up():
 
     assert result["denominator"] == 1
     assert result["numerator"] == 1
+    assert result["measure_id"] == "Q377"
     assert result["patient_results"][0]["functional_status_assessment_pair_found"]
 
 
@@ -254,6 +266,12 @@ def test_q377_does_not_pair_different_functional_status_instruments():
                 "status": "completed",
                 "authored": authored,
                 "questionnaire": instrument,
+                "item": [
+                    {
+                        "linkId": "synthetic-score",
+                        "answer": [{"valueInteger": 10}],
+                    }
+                ],
             },
         )
 
@@ -361,4 +379,42 @@ def test_report_service_combines_measure_results_and_patient_quality_gaps():
         for gap in patient_gaps
         if gap["category"] == "quality_measure"
     }
-    assert quality_gap_ids == {"Q005", "Q008", "Q236", "Q377"}
+    assert quality_gap_ids == {"Q005", "Q008", "Q236"}
+    not_calculable = get_patient_not_calculable(report, PATIENT_ID)
+    assert any(
+        result["measure_id"] == "Q377"
+        and result["status"] == "not_calculable"
+        for result in not_calculable
+    )
+
+def test_q377_is_not_calculable_without_structured_results():
+    dataset = _base_dataset()
+    _add_condition(dataset, "88805009", "http://snomed.info/sct")
+    _add_encounter(dataset, "visit-1", "2026-02-10")
+    _add_encounter(dataset, "visit-2", "2026-04-15")
+
+    result = calculate_q377(
+        dataset,
+        date(2026, 1, 1),
+        date(2026, 12, 31),
+        outpatient_cpt_codes={OUTPATIENT_CPT},
+        heart_failure_icd_codes=set(),
+        functional_status_instrument_ids={INSTRUMENT_ID},
+        exclusion_codes=set(),
+    )
+
+    assert result["status"] == "not_calculable"
+    assert result["numerator"] is None
+    assert result["performance_rate"] is None
+    assert result["patient_results"][0]["outcome"] == "not_calculable"
+
+
+def test_heart_failure_snomed_codes_are_configurable():
+    dataset = _base_dataset()
+    _add_condition(dataset, "example-configured-code", "http://snomed.info/sct")
+
+    assert identify_heart_failure_patients(dataset) == set()
+    assert identify_heart_failure_patients(
+        dataset,
+        {"example-configured-code"},
+    ) == {PATIENT_ID}
